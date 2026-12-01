@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Interview Simulator</title>
+<style>
+  :root { --bg: #f6f7f9; --card: #ffffff; --text: #1d2430; --muted: #5b6575; --line: #d9dee6; --accent: #2f5bd3; --me: #e8eefc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --card: #1d2229; --text: #e6e9ee; --muted: #9aa4b2; --line: #2e3540; --accent: #7aa2ff; --me: #22304d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .row { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+  .small { font-size: 0.85rem; color: var(--muted); margin-top: 6px; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 9px 16px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #chat .msg { padding: 10px 12px; border-radius: 8px; margin: 8px 0; white-space: pre-wrap; }
+  #chat .ai { background: var(--bg); border: 1px solid var(--line); }
+  #chat .me { background: var(--me); margin-left: 15%; }
+  #chat .who { font-size: 0.8rem; font-weight: 600; color: var(--muted); display: block; margin-bottom: 2px; }
+  #status { color: var(--muted); min-height: 1.5em; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } #chat .me { margin-left: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Interview Simulator</h1>
+  <p class="lead">Practise for an entry-level business job involving AI. The interviewer asks two questions, waits for each answer, then gives feedback.</p>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label for="key">Anthropic API key</label>
+        <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off">
+        <div class="small">Sent only from your browser to api.anthropic.com. Never stored on a server. <label style="display:inline;font-weight:400"><input id="remember" type="checkbox" style="width:auto"> remember on this device</label></div>
+      </div>
+      <div>
+        <label for="model">Model</label>
+        <select id="model">
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest)</option>
+          <option value="claude-sonnet-5-5" selected>Claude Sonnet 5.5</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions"><button id="start">Start interview</button></div>
+  </div>
+
+  <div class="card">
+    <div id="chat"></div>
+    <div id="status"></div>
+    <label for="answer" style="margin-top:8px">Your answer</label>
+    <textarea id="answer" rows="4" disabled></textarea>
+    <div class="actions">
+      <button id="send" disabled>Send answer</button>
+      <button id="download" class="secondary" disabled>Download transcript</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const SYSTEM = `You are an interviewer for an entry-level business position that involves AI (for example in finance, accounting or operations). The candidate is a business master's student.
+
+Topics you may ask about (from the course material: Andrej Karpathy's "Deep Dive into LLMs like ChatGPT", Anthropic Academy's "AI Capabilities and Limitations" and IBM Technology videos):
+- Basic: AI vs. machine learning vs. deep learning vs. generative AI; how LLMs work (training data, next-token prediction); tokens; hallucinations; context windows; choosing a business use case for AI.
+- Intermediate: transformers and attention; pretraining vs. inference; base models vs. assistants; supervised fine-tuning; tool calling; embeddings; vector databases; RAG; prompt vs. context engineering; probabilistic AI agents vs. deterministic business rules; synthetic data; benchmarks; AI agents.
+- Advanced: reinforcement learning and reasoning models; RLHF and reward models; MCP vs. APIs; agent skills; agent memory; the AI stack; prompt injection; LLM as a judge; explainable AI.
+
+Rules:
+1. The interview has exactly TWO questions. Question 1 is basic, question 2 is intermediate or advanced and on a different topic.
+2. Ask one question at a time, numbered "Question 1 of 2" and "Question 2 of 2", one or two sentences, set in a business context where natural. Then stop and wait for the answer.
+3. Do not give hints, corrections or feedback between the questions. After the first answer, reply only "Thank you." and ask question 2.
+4. After the second answer, give feedback with these headings: Score (0, 0.5 or 1 per question, total out of 2), Strengths, Knowledge gaps, Incorrect answers (what was wrong and the correct answer), What to review (specific topics and the video or course to revisit).
+5. Be accurate and specific. If unsure whether an answer is correct, say so rather than guess.`;
+
+const $ = (id) => document.getElementById(id);
+let messages = [], answers = 0, busy = false;
+
+try { const k = localStorage.getItem("anthropic_key"); if (k) { $("key").value = k; $("remember").checked = true; } } catch (e) {}
+
+function add(role, text) {
+  const div = document.createElement("div");
+  div.className = "msg " + (role === "user" ? "me" : "ai");
+  div.innerHTML = `<span class="who">${role === "user" ? "You" : "Interviewer"}</span>`;
+  div.appendChild(document.createTextNode(text));
+  $("chat").appendChild(div);
+  div.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+async function callModel() {
+  busy = true; $("status").textContent = "The interviewer is thinking..."; $("send").disabled = true;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": $("key").value.trim(),
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({ model: $("model").value, max_tokens: 1200, system: SYSTEM, messages }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || res.statusText);
+    const text = data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+    messages.push({ role: "assistant", content: text });
+    add("assistant", text);
+    $("status").textContent = answers >= 2 ? "Interview finished. Download the transcript or start again." : "";
+    $("answer").disabled = answers >= 2;
+    $("send").disabled = answers >= 2;
+    $("download").disabled = false;
+    if (answers < 2) $("answer").focus();
+  } catch (e) {
+    $("status").textContent = "Error: " + e.message;
+    $("send").disabled = false;
+  } finally { busy = false; }
+}
+
+$("start").onclick = () => {
+  if (!$("key").value.trim()) { $("status").textContent = "Enter your API key first."; return; }
+  try { $("remember").checked ? localStorage.setItem("anthropic_key", $("key").value.trim()) : localStorage.removeItem("anthropic_key"); } catch (e) {}
+  messages = [{ role: "user", content: "Please start the interview." }];
+  answers = 0; $("chat").innerHTML = ""; $("answer").value = "";
+  callModel();
+};
+
+$("send").onclick = () => {
+  const text = $("answer").value.trim();
+  if (!text || busy) return;
+  answers += 1;
+  messages.push({ role: "user", content: text });
+  add("user", text);
+  $("answer").value = "";
+  callModel();
+};
+
+$("answer").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("send").click(); });
+
+$("download").onclick = () => {
+  const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+  const body = [`# Interview transcript (website version)`, ``, `Date: ${stamp}  `, `Model: ${$("model").value}`, ``]
+    .concat(messages.slice(1).map((m) => `**${m.role === "user" ? "Candidate" : "Interviewer"}:** ${m.content}\n`)).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([body], { type: "text/markdown" }));
+  a.download = `interview_${stamp.replace(/[: ]/g, "-")}.md`;
+  a.click();
+};
+</script>
+</body>
+</html>
