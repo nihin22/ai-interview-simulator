@@ -4,6 +4,17 @@ Practice for the knowledge part of the oral exam in *AI in Accounting and Busine
 
 ## 1. Website version (simple)
 
+### Streamlit app (no key needed by the visitor)
+
+**Live:** STREAMLIT_URL
+
+`streamlit_app.py` runs the same two-question interview on Google Gemini. The Gemini API key is stored as a Streamlit secret (`GEMINI_API_KEY`), never in the repository, so the visitor can start right away. The transcript can be downloaded as Markdown from the sidebar.
+
+Run locally: `pip install -r requirements.txt`, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` with your key, then `streamlit run streamlit_app.py`.
+Deploy: on [share.streamlit.io](https://share.streamlit.io) create an app from this repository with main file `streamlit_app.py`, and paste `GEMINI_API_KEY = "..."` under *Advanced settings > Secrets*.
+
+### Static page (bring your own key)
+
 **Live:** https://nihin22.github.io/ai-interview-simulator/
 
 A single page (`docs/index.html`) that calls an LLM API directly from the browser: Google Gemini (free API key from [Google AI Studio](https://aistudio.google.com/apikey)) or Anthropic Claude (paid key). The interviewer asks one question, waits for the answer, asks a second question, waits again, and then gives feedback (score, strengths, knowledge gaps, incorrect answers, what to review). Your key is sent only to the provider and is stored in your browser only if you tick "remember". "Load the models my key can use" lists the models your key has access to. The transcript can be downloaded as Markdown.
