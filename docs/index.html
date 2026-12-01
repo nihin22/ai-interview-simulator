@@ -14,6 +14,7 @@
   main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
   p.lead { color: var(--muted); margin: 0 0 20px; }
+  a { color: var(--accent); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   label { display: block; font-weight: 600; margin-bottom: 4px; }
   input, select, textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
@@ -37,19 +38,22 @@
   <p class="lead">Practise for an entry-level business job involving AI. The interviewer asks two questions, waits for each answer, then gives feedback.</p>
 
   <div class="card">
+    <label for="provider">AI provider</label>
+    <select id="provider" style="margin-bottom:12px">
+      <option value="gemini" selected>Google Gemini (free API key from aistudio.google.com)</option>
+      <option value="anthropic">Anthropic Claude (paid API key from console.anthropic.com)</option>
+    </select>
     <div class="row">
       <div>
-        <label for="key">Anthropic API key</label>
-        <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off">
-        <div class="small">Sent only from your browser to api.anthropic.com. Never stored on a server. <label style="display:inline;font-weight:400"><input id="remember" type="checkbox" style="width:auto"> remember on this device</label></div>
+        <label for="key">API key</label>
+        <input id="key" type="password" placeholder="Paste your API key" autocomplete="off">
+        <div class="small">Sent only from your browser to the provider. Never stored on a server.
+          <label style="display:inline;font-weight:400"><input id="remember" type="checkbox" style="width:auto"> remember on this device</label></div>
       </div>
       <div>
         <label for="model">Model</label>
-        <select id="model">
-          <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest)</option>
-          <option value="claude-sonnet-5-5" selected>Claude Sonnet 5.5</option>
-          <option value="claude-opus-5-5">Claude Opus 5.5</option>
-        </select>
+        <select id="model"></select>
+        <div class="small"><a href="#" id="loadModels">Load the models my key can use</a></div>
       </div>
     </div>
     <div class="actions"><button id="start">Start interview</button></div>
@@ -82,10 +86,58 @@ Rules:
 4. After the second answer, give feedback with these headings: Score (0, 0.5 or 1 per question, total out of 2), Strengths, Knowledge gaps, Incorrect answers (what was wrong and the correct answer), What to review (specific topics and the video or course to revisit).
 5. Be accurate and specific. If unsure whether an answer is correct, say so rather than guess.`;
 
+const DEFAULT_MODELS = {
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro"],
+  anthropic: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
+};
 const $ = (id) => document.getElementById(id);
+const provider = () => $("provider").value;
 let messages = [], answers = 0, busy = false;
 
-try { const k = localStorage.getItem("anthropic_key"); if (k) { $("key").value = k; $("remember").checked = true; } } catch (e) {}
+function setModels(list, preferred) {
+  $("model").innerHTML = list.map((m) => `<option value="${m}">${m}</option>`).join("");
+  if (preferred && list.includes(preferred)) $("model").value = preferred;
+}
+
+function loadSaved() {
+  try {
+    const k = localStorage.getItem("key_" + provider());
+    $("key").value = k || "";
+    $("remember").checked = !!k;
+  } catch (e) {}
+  setModels(DEFAULT_MODELS[provider()]);
+}
+$("provider").onchange = loadSaved;
+loadSaved();
+
+$("loadModels").onclick = async (e) => {
+  e.preventDefault();
+  const key = $("key").value.trim();
+  if (!key) { $("status").textContent = "Enter your API key first."; return; }
+  try {
+    let names;
+    if (provider() === "gemini") {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || res.statusText);
+      names = data.models
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent") && m.name.includes("gemini"))
+        .map((m) => m.name.replace("models/", ""));
+      setModels(names, names.find((n) => /flash$/.test(n)) || names.find((n) => n.includes("flash")));
+    } else {
+      const res = await fetch("https://api.anthropic.com/v1/models", {
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || res.statusText);
+      names = data.data.map((m) => m.id);
+      setModels(names, names.find((n) => n.includes("sonnet")));
+    }
+    $("status").textContent = `Loaded ${names.length} models.`;
+  } catch (err) {
+    $("status").textContent = "Could not load models: " + err.message;
+  }
+};
 
 function add(role, text) {
   const div = document.createElement("div");
@@ -96,40 +148,74 @@ function add(role, text) {
   div.scrollIntoView({ behavior: "smooth", block: "end" });
 }
 
+async function callAnthropic() {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": $("key").value.trim(),
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({ model: $("model").value, max_tokens: 1200, system: SYSTEM, messages }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || res.statusText);
+  return data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+}
+
+async function callGemini() {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${$("model").value}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": $("key").value.trim() },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: SYSTEM }] },
+      contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+      generationConfig: { maxOutputTokens: 4000 },
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || res.statusText);
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("\n");
+  if (!text) throw new Error("Empty answer (" + (data.candidates?.[0]?.finishReason || "no reason given") + "). Try again.");
+  return text;
+}
+
 async function callModel() {
-  busy = true; $("status").textContent = "The interviewer is thinking..."; $("send").disabled = true;
+  busy = true;
+  $("status").textContent = "The interviewer is thinking...";
+  $("send").disabled = true;
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": $("key").value.trim(),
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({ model: $("model").value, max_tokens: 1200, system: SYSTEM, messages }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || res.statusText);
-    const text = data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+    const text = provider() === "gemini" ? await callGemini() : await callAnthropic();
     messages.push({ role: "assistant", content: text });
     add("assistant", text);
-    $("status").textContent = answers >= 2 ? "Interview finished. Download the transcript or start again." : "";
-    $("answer").disabled = answers >= 2;
-    $("send").disabled = answers >= 2;
+    const finished = answers >= 2;
+    $("status").textContent = finished ? "Interview finished. Download the transcript or start again." : "";
+    $("answer").disabled = finished;
+    $("send").disabled = finished;
     $("download").disabled = false;
-    if (answers < 2) $("answer").focus();
+    if (!finished) $("answer").focus();
   } catch (e) {
+    if (answers > 0) { answers -= 1; const last = messages.pop(); $("answer").value = last.content; $("chat").lastChild.remove(); }
     $("status").textContent = "Error: " + e.message;
-    $("send").disabled = false;
-  } finally { busy = false; }
+    $("answer").disabled = false;
+    $("send").disabled = answers === 0 && messages.length <= 1;
+  } finally {
+    busy = false;
+  }
 }
 
 $("start").onclick = () => {
   if (!$("key").value.trim()) { $("status").textContent = "Enter your API key first."; return; }
-  try { $("remember").checked ? localStorage.setItem("anthropic_key", $("key").value.trim()) : localStorage.removeItem("anthropic_key"); } catch (e) {}
+  try {
+    if ($("remember").checked) localStorage.setItem("key_" + provider(), $("key").value.trim());
+    else localStorage.removeItem("key_" + provider());
+  } catch (e) {}
   messages = [{ role: "user", content: "Please start the interview." }];
-  answers = 0; $("chat").innerHTML = ""; $("answer").value = "";
+  answers = 0;
+  $("chat").innerHTML = "";
+  $("answer").value = "";
   callModel();
 };
 
@@ -147,8 +233,9 @@ $("answer").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctr
 
 $("download").onclick = () => {
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
-  const body = [`# Interview transcript (website version)`, ``, `Date: ${stamp}  `, `Model: ${$("model").value}`, ``]
-    .concat(messages.slice(1).map((m) => `**${m.role === "user" ? "Candidate" : "Interviewer"}:** ${m.content}\n`)).join("\n");
+  const body = ["# Interview transcript (website version)", "", `Date: ${stamp}  `, `Model: ${provider()} / ${$("model").value}`, ""]
+    .concat(messages.slice(1).map((m) => `**${m.role === "user" ? "Candidate" : "Interviewer"}:** ${m.content}\n`))
+    .join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([body], { type: "text/markdown" }));
   a.download = `interview_${stamp.replace(/[: ]/g, "-")}.md`;

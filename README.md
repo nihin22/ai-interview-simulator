@@ -6,7 +6,7 @@ Practice for the knowledge part of the oral exam in *AI in Accounting and Busine
 
 **Live:** https://nihin22.github.io/ai-interview-simulator/
 
-A single page (`docs/index.html`) that calls the Anthropic API directly from the browser. The interviewer asks one question, waits for the answer, asks a second question, waits again, and then gives feedback (score, strengths, knowledge gaps, incorrect answers, what to review). You enter your own Anthropic API key; it is sent only to `api.anthropic.com` and is stored in your browser only if you tick "remember". The transcript can be downloaded as Markdown.
+A single page (`docs/index.html`) that calls an LLM API directly from the browser: Google Gemini (free API key from [Google AI Studio](https://aistudio.google.com/apikey)) or Anthropic Claude (paid key). The interviewer asks one question, waits for the answer, asks a second question, waits again, and then gives feedback (score, strengths, knowledge gaps, incorrect answers, what to review). Your key is sent only to the provider and is stored in your browser only if you tick "remember". "Load the models my key can use" lists the models your key has access to. The transcript can be downloaded as Markdown.
 
 ## 2. Project version (runs locally)
 
