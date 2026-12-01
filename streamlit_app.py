@@ -25,8 +25,9 @@ Rules:
 5. Be accurate and specific. If unsure whether an answer is correct, say so rather than guess."""
 
 START = "Please start the interview."
-MODELS = ["gemini-3.1-pro-preview", "gemini-2.5-flash", "gemini-2.5-pro"]
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.1-pro-preview"]
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+LIST_API = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"
 
 
 def get_key():
@@ -34,6 +35,30 @@ def get_key():
         return st.secrets["GEMINI_API_KEY"]
     except (KeyError, FileNotFoundError):
         return None
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def list_models(key):
+    """The Gemini models this key can use; Google retires old ones for new keys."""
+    try:
+        res = requests.get(LIST_API, headers={"x-goog-api-key": key}, timeout=30)
+        res.raise_for_status()
+        names = [
+            m["name"].removeprefix("models/")
+            for m in res.json().get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"]
+        ]
+    except Exception:
+        names = []
+    return names or FALLBACK_MODELS
+
+
+def default_model(models):
+    wanted = st.secrets.get("GEMINI_MODEL")
+    for name in [wanted, *FALLBACK_MODELS]:
+        if name in models:
+            return name
+    return next((m for m in models if "flash" in m), models[0])
 
 
 def call_gemini(key, model, messages):
@@ -81,10 +106,11 @@ if not key:
 ss = st.session_state
 ss.setdefault("messages", [])
 ss.setdefault("answers", 0)
-ss.setdefault("model", st.secrets.get("GEMINI_MODEL", MODELS[0]))
+models = list_models(key)
+ss.setdefault("model", default_model(models))
 
 with st.sidebar:
-    model = st.selectbox("Model", MODELS, index=MODELS.index(ss.model) if ss.model in MODELS else 0)
+    model = st.selectbox("Model", models, index=models.index(ss.model) if ss.model in models else 0)
     if st.button("Start new interview", type="primary", use_container_width=True):
         ss.model = model
         ss.messages = [{"role": "user", "content": START}]
