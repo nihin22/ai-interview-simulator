@@ -6,7 +6,7 @@ Practice for the knowledge part of the oral exam in *AI in Accounting and Busine
 
 ### Streamlit app (no key needed by the visitor)
 
-**Live:** STREAMLIT_URL
+**Live:** https://ai-interview-simulator-tvk48rbsj5yzs3nkbacxkg.streamlit.app/
 
 `streamlit_app.py` runs the same two-question interview on Google Gemini. The Gemini API key is stored as a Streamlit secret (`GEMINI_API_KEY`), never in the repository, so the visitor can start right away. The transcript can be downloaded as Markdown from the sidebar.
 
