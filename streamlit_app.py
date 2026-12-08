@@ -5,6 +5,7 @@ visitor never has to paste a key. Locally: .streamlit/secrets.toml.
 On Streamlit Community Cloud: App settings > Secrets.
 """
 
+import time
 from datetime import datetime
 
 import requests
@@ -61,6 +62,36 @@ def default_model(models):
     return next((m for m in models if "flash" in m), models[0])
 
 
+SKIP = ("embed", "tts", "image", "audio", "live", "aqa", "vision")   # models that cannot chat
+
+
+def candidate_models(models, current=None):
+    """Chat models in the order to try: the chosen one, the preferred ones, other flash models, the rest."""
+    chat = [m for m in models if not any(w in m for w in SKIP)] or FALLBACK_MODELS
+    order = [current, st.secrets.get("GEMINI_MODEL"), *[m for m in FALLBACK_MODELS if "flash" in m],
+             *[m for m in chat if "flash" in m], *FALLBACK_MODELS, *chat]
+    return list(dict.fromkeys(m for m in order if m in chat))
+
+
+class GeminiError(RuntimeError):
+    def __init__(self, message, status=0):
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def busy(self):
+        """Temporary: overloaded, rate-limited or a server error. Worth retrying or trying another model."""
+        text = str(self).lower()
+        return self.status in (429, 500, 502, 503, 504) or any(
+            w in text for w in ("high demand", "overloaded", "unavailable", "try again later", "resource_exhausted", "empty answer"))
+
+    @property
+    def model_gone(self):
+        """This model cannot be used with this key: try another one."""
+        text = str(self).lower()
+        return self.status == 404 or any(w in text for w in ("not found", "no longer available", "not supported", "deprecated"))
+
+
 def call_gemini(key, model, messages):
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM}]},
@@ -70,16 +101,39 @@ def call_gemini(key, model, messages):
         ],
         "generationConfig": {"maxOutputTokens": 4000},
     }
-    res = requests.post(API.format(model=model), headers={"x-goog-api-key": key}, json=body, timeout=120)
-    data = res.json()
+    try:
+        res = requests.post(API.format(model=model), headers={"x-goog-api-key": key}, json=body, timeout=120)
+        data = res.json()
+    except (requests.RequestException, ValueError) as e:
+        raise GeminiError(f"Connection problem: {e}", 503)
     if not res.ok:
-        raise RuntimeError(data.get("error", {}).get("message", res.reason))
+        raise GeminiError(data.get("error", {}).get("message", res.reason), res.status_code)
     candidate = (data.get("candidates") or [{}])[0]
     parts = candidate.get("content", {}).get("parts", [])
     text = "\n".join(p["text"] for p in parts if p.get("text") and not p.get("thought"))
     if not text:
-        raise RuntimeError(f"Empty answer ({candidate.get('finishReason', 'no reason given')}). Try again.")
+        raise GeminiError(f"Empty answer ({candidate.get('finishReason', 'no reason given')}).", 503)
     return text
+
+
+def ask(key, models, messages):
+    """Answer with the first model that works: retry a busy model once, then move on to the next."""
+    last = None
+    for model in candidate_models(models, st.session_state.get("model"))[:6]:
+        for attempt in range(2):
+            try:
+                reply = call_gemini(key, model, messages)
+                st.session_state.model = model
+                return reply
+            except GeminiError as e:
+                last = e
+                if e.busy and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                if e.busy or e.model_gone:
+                    break
+                raise
+    raise GeminiError(f"All available Gemini models are busy right now. Please try again in a minute. ({last})")
 
 
 def transcript(model, messages):
@@ -110,7 +164,8 @@ models = list_models(key)
 ss.setdefault("model", default_model(models))
 
 with st.sidebar:
-    model = st.selectbox("Model", models, index=models.index(ss.model) if ss.model in models else 0)
+    model = st.selectbox("Preferred model", models, index=models.index(ss.model) if ss.model in models else 0,
+                         help="If this model is busy or unavailable, the app switches to another one automatically.")
     if st.button("Start new interview", type="primary", use_container_width=True):
         ss.model = model
         ss.messages = [{"role": "user", "content": START}]
@@ -123,6 +178,9 @@ with st.sidebar:
             mime="text/markdown",
             use_container_width=True,
         )
+
+if ss.messages:
+    st.sidebar.caption(f"Answering model: {ss.model}")
 
 if not ss.messages:
     st.info("Press **Start new interview** in the sidebar to begin.")
@@ -137,7 +195,7 @@ if ss.messages[-1]["role"] == "user":
     with st.chat_message("assistant"):
         with st.spinner("The interviewer is thinking..."):
             try:
-                reply = call_gemini(key, ss.model, ss.messages)
+                reply = ask(key, models, ss.messages)
             except Exception as e:
                 st.error(f"Error: {e}")
                 if st.button("Try again"):
